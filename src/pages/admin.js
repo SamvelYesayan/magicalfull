@@ -1,7 +1,15 @@
 import { viewPioneer } from './admin-pioneer.js';
+import { viewChristmas } from './admin-christmas.js';
+import { viewPortfolio } from './admin-portfolio.js';
+import { viewPricing } from './admin-pricing.js';
+import { viewOrders, viewAnalytics, viewTeam } from './admin-orders.js';
+import { ROLE_LABEL } from '../../shared/sales.js';
 
 const app = document.getElementById('app');
-let csrf = '', me = '';
+let csrf = '', me = '', role = 'owner';
+// Which tabs each administrator role sees (the server enforces the same rules).
+const TABS_FOR = { owner: ['msg', 'pc', 'xm', 'pf', 'pr', 'pm', 'or', 'an', 'tm'], manager: ['msg', 'pc', 'xm', 'pf', 'pr', 'pm', 'or', 'an'], editor: ['pf', 'pr', 'pm'], sales: ['or', 'an'] };
+const allowed = () => TABS_FOR[role] || [];
 const state = { tab: 'msg', msg: { q: '', status: '', page: 1 }, stats: { messages: 0, newMessages: 0 } };
 const fmt = new Intl.DateTimeFormat('hy-AM', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Yerevan' });
 const when = (iso) => { try { return fmt.format(new Date(iso)); } catch { return iso || ''; } };
@@ -33,6 +41,27 @@ async function api(path, { method = 'GET', body } = {}) {
   return d;
 }
 
+// Raw file upload (Christmas Mode audio/images) with progress. Same session cookie + CSRF header as api().
+function upload(path, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', '/api/admin' + path);
+    x.withCredentials = true;
+    x.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    x.setRequestHeader('X-CSRF-Token', csrf);
+    x.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(e.loaded / e.total); };
+    x.onload = () => {
+      let d = null; try { d = JSON.parse(x.responseText); } catch { /* none */ }
+      if (x.status === 401) { renderLogin('Սեսիան ավարտվել է, մուտք գործեք կրկին։'); return reject(new Error('auth')); }
+      if (x.status >= 200 && x.status < 300) return resolve(d);
+      const e = new Error(d?.error?.message || (x.status === 413 ? 'Ֆայլը չափազանց մեծ է։' : 'Սխալ')); e.fields = d?.error?.fields; e.status = x.status; reject(e);
+    };
+    x.onerror = () => reject(new Error('Սերվերի հետ կապ չկա։'));
+    x.send(file);
+  });
+}
+
 function renderLogin(note) {
   csrf = '';
   const err = h('div.err', { role: 'alert' });
@@ -44,7 +73,7 @@ function renderLogin(note) {
     e.preventDefault(); go.disabled = true; err.classList.remove('on');
     try {
       const d = await api('/login', { method: 'POST', body: { username: u.value, password: p.value } });
-      csrf = d.csrfToken; me = d.username; p.value = ''; boot();
+      csrf = d.csrfToken; me = d.username; role = d.role || 'owner'; p.value = ''; boot();
     } catch (x) { err.textContent = x.status === 429 ? 'Չափազանց շատ փորձեր։ Փորձեք մի փոքր ուշ։' : x.message; err.classList.add('on'); }
     finally { go.disabled = false; }
   } },
@@ -67,17 +96,29 @@ function modal(title, content, { small } = {}) {
 }
 
 async function refreshStats() {
-  state.stats = await api('/stats');
-  try { state.stats.pioneer = await api('/pioneer/stats'); } catch (e) { if (e.message === 'auth') throw e; }
+  const ok = (e) => { if (e.message === 'auth') throw e; };
+  state.stats = { messages: 0, newMessages: 0 };
+  if (allowed().includes('msg')) { try { state.stats = await api('/stats'); } catch (e) { ok(e); } }
+  if (allowed().includes('pc')) { try { state.stats.pioneer = await api('/pioneer/stats'); } catch (e) { ok(e); } }
+  if (allowed().includes('xm')) { try { state.stats.xmas = (await api('/christmas')).status; } catch (e) { ok(e); } }
+  if (allowed().includes('or')) { try { state.stats.orders = await api('/orders/summary'); } catch (e) { ok(e); } }
 }
 
 function renderShell() {
+  const tab = (key, label, badge) => (allowed().includes(key) ? h('button.tab', { role: 'tab', 'aria-selected': state.tab === key, onclick: () => { state.tab = key; boot(); } }, label, badge) : null);
   const tabs = h('div.tabs', { role: 'tablist' },
-    h('button.tab', { role: 'tab', 'aria-selected': state.tab === 'msg', onclick: () => { state.tab = 'msg'; boot(); } }, 'Հաղորդագրություններ', h('b', {}, state.stats.newMessages ? `${state.stats.newMessages} / ${state.stats.messages}` : state.stats.messages)),
-    h('button.tab', { role: 'tab', 'aria-selected': state.tab === 'pc', onclick: () => { state.tab = 'pc'; boot(); } }, 'Pioneer Cards', h('b', {}, state.stats.pioneer?.pendingRedemptions ? `${state.stats.pioneer.pendingRedemptions} / ${state.stats.pioneer.cards}` : state.stats.pioneer?.cards ?? 0)));
+    tab('msg', 'Հաղորդագրություններ', h('b', {}, state.stats.newMessages ? `${state.stats.newMessages} / ${state.stats.messages}` : state.stats.messages)),
+    tab('or', 'Պատվերների կառավարում', state.stats.orders ? h('b', { class: state.stats.orders.new ? null : 'xa-off' }, state.stats.orders.new ? `${state.stats.orders.new} նոր` : state.stats.orders.open) : null),
+    tab('pf', 'Պորտֆոլիոյի կառավարում'),
+    tab('pr', 'Գնացուցակի կառավարում'),
+    tab('pm', 'Զեղչեր և հատուկ առաջարկներ'),
+    tab('an', 'Վիճակագրություն'),
+    tab('pc', 'Pioneer Cards', h('b', {}, state.stats.pioneer?.pendingRedemptions ? `${state.stats.pioneer.pendingRedemptions} / ${state.stats.pioneer.cards}` : state.stats.pioneer?.cards ?? 0)),
+    tab('xm', 'Ամանորյա ձևավորում', h('b', { class: state.stats.xmas?.active ? 'xa-on' : 'xa-off' }, state.stats.xmas?.active ? 'Ակտիվ' : 'Անջատված')),
+    tab('tm', 'Թիմ'));
   const content = h('div', { id: 'content' });
   app.replaceChildren(
-    h('div.bar', {}, h('div.a-wrap', {}, h('a.logo', { href: '/' }, h('img.mk', { src: '/assets/magical-m.png', alt: '', width: 33, height: 24 }), 'MAGICAL'), h('span.sp'), h('span.who', {}, me),
+    h('div.bar', {}, h('div.a-wrap', {}, h('a.logo', { href: '/' }, h('img.mk', { src: '/assets/magical-m.png', alt: '', width: 33, height: 24 }), 'MAGICAL'), h('span.sp'), h('span.who', {}, me, role !== 'owner' ? ` · ${ROLE_LABEL[role]}` : ''),
       h('button.btn.sm', { type: 'button', onclick: passwordModal }, 'Գաղտնաբառ'), h('button.btn.sm', { type: 'button', onclick: logout }, 'Դուրս գալ'))),
     h('div.a-wrap', {}, tabs, content));
   return content;
@@ -139,13 +180,16 @@ async function openMessage(m, reload) {
 
 async function boot() {
   try {
-    if (!csrf) { const d = await api('/me'); csrf = d.csrfToken; me = d.username; }
+    if (!csrf) { const d = await api('/me'); csrf = d.csrfToken; me = d.username; role = d.role || 'owner'; }
+    if (!allowed().includes(state.tab)) state.tab = allowed()[0] || 'msg';
     await refreshStats();
     const box = renderShell();
-    await (state.tab === 'pc' ? viewPioneer(box, { h, api, modal, pager, debounce, when }) : viewMessages(box));
+    const kit = { h, api, upload, modal, pager, debounce, when };
+    const views = { pc: viewPioneer, xm: viewChristmas, pf: viewPortfolio, pr: viewPricing, pm: (b, kk) => viewPricing(b, kk, { tab: 'promos' }), or: viewOrders, an: viewAnalytics, tm: viewTeam };
+    await (views[state.tab] ? views[state.tab](box, kit) : viewMessages(box));
   } catch (e) { if (e.message === 'auth') return; renderLogin(); }
 }
 
 fetch('/api/admin/me', { credentials: 'same-origin' }).then(async (r) => {
-  if (r.ok) { const d = await r.json(); csrf = d.csrfToken; me = d.username; boot(); } else renderLogin();
+  if (r.ok) { const d = await r.json(); csrf = d.csrfToken; me = d.username; role = d.role || 'owner'; boot(); } else renderLogin();
 }).catch(() => renderLogin('Սերվերի հետ կապ չկա։'));

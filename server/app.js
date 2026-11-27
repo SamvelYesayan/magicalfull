@@ -6,9 +6,12 @@ import { RateLimiter, sha256, randomToken, safeEqual, hashPassword, verifyPasswo
 import { serveStatic } from './static.js';
 import { registerPioneer } from './pioneer.js';
 import { registerIntegration } from './integration.js';
+import { registerChristmas, serveChristmasMedia } from './christmas.js';
+import { registerSales } from './sales/index.js';
 import { existsSync } from 'node:fs';
 
 const COOKIE = 'mg_admin';
+const LEGACY_ROLES = ['owner', 'manager'];
 
 const M = {
   server: 'Սերվերի սխալ։ Խնդրում ենք փորձել կրկին։',
@@ -46,7 +49,7 @@ export async function createApp(config) {
     const raw = parseCookies(req.headers.cookie)[COOKIE];
     if (!raw || raw.length > 100) return null;
     const { rows } = await db.query(
-      `SELECT s.token_hash, s.csrf_token, s.expires_at, a.id AS admin_id, a.username FROM admin_sessions s JOIN admins a ON a.id = s.admin_id WHERE s.token_hash = $1 AND s.expires_at > now()`,
+      `SELECT s.token_hash, s.csrf_token, s.expires_at, a.id AS admin_id, a.username, a.role FROM admin_sessions s JOIN admins a ON a.id = s.admin_id WHERE s.token_hash = $1 AND s.expires_at > now()`,
       [sha256(raw)]);
     return rows[0] || null;
   };
@@ -104,14 +107,14 @@ export async function createApp(config) {
     limiter.reset(ukey);
     await db.query('DELETE FROM admin_sessions WHERE expires_at < now()');
     const s = await createSession(admin.id);
-    sendJson(ctx.res, 200, { username: admin.username, csrfToken: s.csrf }, { 'Set-Cookie': cookie(s.token, config.sessionHours * 3600) });
+    sendJson(ctx.res, 200, { username: admin.username, role: admin.role, csrfToken: s.csrf }, { 'Set-Cookie': cookie(s.token, config.sessionHours * 3600) });
   });
-  R('GET', '/api/admin/me', { auth: true }, (ctx) => sendJson(ctx.res, 200, { username: ctx.session.username, csrfToken: ctx.session.csrf_token }));
-  R('POST', '/api/admin/logout', { auth: true }, async (ctx) => {
+  R('GET', '/api/admin/me', { auth: true, roles: '*' }, (ctx) => sendJson(ctx.res, 200, { username: ctx.session.username, role: ctx.session.role, csrfToken: ctx.session.csrf_token }));
+  R('POST', '/api/admin/logout', { auth: true, roles: '*' }, async (ctx) => {
     await db.query('DELETE FROM admin_sessions WHERE token_hash = $1', [ctx.session.token_hash]);
     sendJson(ctx.res, 200, { ok: true }, { 'Set-Cookie': cookie('', 0) });
   });
-  R('POST', '/api/admin/password', { auth: true }, async (ctx) => {
+  R('POST', '/api/admin/password', { auth: true, roles: '*' }, async (ctx) => {
     guard(ctx, 'pw-change', 10, 15 * 60_000);
     const b = await readJson(ctx.req, 2000);
     const cur = typeof b.currentPassword === 'string' ? b.currentPassword : '', next = typeof b.newPassword === 'string' ? b.newPassword : '';
@@ -162,6 +165,12 @@ export async function createApp(config) {
   // ---------- external integration API (server/integration.js) -----------------
   registerIntegration({ R, db, config, limiter, pioneer });
 
+  // ---------- Christmas Mode (server/christmas.js) -----------------------------
+  const christmas = registerChristmas({ R, db, config, guard, sessionFrom, params, count, intParam });
+
+  // ---------- sales platform: portfolio, pricing, promotions, orders, analytics (server/sales/) ----------
+  const sales = registerSales({ R, db, config, guard, sessionFrom, christmas });
+
   // ---------- dispatcher -------------------------------------------------------
   const server = http.createServer(async (req, res) => {
     const started = Date.now();
@@ -185,6 +194,12 @@ export async function createApp(config) {
       }
       if (!isApi) {
         label = 'static';
+        if (path.startsWith('/media/christmas/')) { // uploaded Christmas audio/images (CHRISTMAS_UPLOAD_DIR), with Range support
+          label = 'media';
+          if (serveChristmasMedia(config.christmasUploadDir, req, res, path)) return;
+          return sendJson(res, 404, { error: { code: 'not_found', message: M.notFound } });
+        }
+        if (await sales.serve(req, res, path)) return; // SEO pages, sitemap.xml, robots.txt, /media/portfolio/
         if ((req.method === 'GET' || req.method === 'HEAD') && hasStatic && serveStatic(config.staticDir, req, res, path)) return;
         return sendJson(res, 404, { error: { code: 'not_found', message: M.notFound } });
       }
@@ -202,6 +217,10 @@ export async function createApp(config) {
         const s = await sessionFrom(req);
         if (!s) throw new HttpError(401, 'unauthenticated', M.auth);
         if (unsafe && !safeEqual(req.headers['x-csrf-token'] || '', s.csrf_token)) throw new HttpError(403, 'bad_csrf', M.csrf);
+        // role-based access: routes declare their roles; older admin routes (messages, Pioneer Cards, Christmas Mode)
+        // stay available to owners and managers only. Every administrator that existed before has the 'owner' role.
+        const roles = m.route.opts.roles ?? LEGACY_ROLES;
+        if (roles !== '*' && !roles.includes(s.role)) throw new HttpError(403, 'forbidden', 'Այս բաժինը հասանելի չէ ձեր դերի համար։');
         ctx.session = s;
       }
       if (m.route.opts.pioneer) { // cardholder session (separate cookie, same CSRF scheme)
@@ -232,6 +251,7 @@ export async function createApp(config) {
     // Stops accepting connections, then drains and closes the pool (each only once).
     close: async () => {
       limiter.close();
+      sales.close();
       if (server.listening) await new Promise((ok) => { server.close(ok); server.closeAllConnections?.(); });
       await db.end();
     },

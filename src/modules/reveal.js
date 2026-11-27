@@ -1,10 +1,11 @@
 import { SERVICES } from '../../shared/validation.js';
-// Scroll reveals, process line, card spotlight, contact form (sent to /api/contact)
-// scroll reveals + process line
-const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('on');io.unobserve(e.target)}}),{threshold:.15});
-document.querySelectorAll('.rv,#steps').forEach(el=>io.observe(el));
-// card spotlight follows cursor
-document.addEventListener('pointermove',e=>{const c=e.target.closest&&e.target.closest('.card');if(c){const r=c.getBoundingClientRect();c.style.setProperty('--x',e.clientX-r.left+'px');c.style.setProperty('--y',e.clientY-r.top+'px')}});
+// Scroll reveals and the contact form (sent to /api/contact)
+// scroll reveals: content is only hidden once this script runs (html.rv-ready), and never with reduced motion
+if('IntersectionObserver' in window&&!matchMedia('(prefers-reduced-motion:reduce)').matches){
+ document.documentElement.classList.add('rv-ready');
+ const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('on');io.unobserve(e.target)}}),{threshold:.08,rootMargin:'0px 0px -6% 0px'});
+ document.querySelectorAll('.rv').forEach(el=>io.observe(el));
+}
 // form
 // contact form -> POST /api/contact (the form's markup and look are unchanged)
 const form=document.getElementById('f'),btn=form.querySelector('button[type=submit]'),loaded=Date.now();

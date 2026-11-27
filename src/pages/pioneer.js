@@ -3,6 +3,7 @@
 // by the server; this file only renders what the API returns. Text goes through textContent.
 import { cardHtml, fmtCardNo, icon } from '../modules/pioneer-card-view.js';
 import { normalizeCardNo, normalizeCvv, parsePoints, TX_LABELS, PIONEER_MSG, GIFT_PHONES, GIFT_STATUS } from '../../shared/pioneer.js';
+import { startChristmas } from '../christmas/boot.js';
 
 const view = document.getElementById('view'), hdr = document.getElementById('hdr');
 const ROUTES = { '/pioneer-card': renderAbout, '/pioneer-card/login': renderLogin, '/pioneer-card/account': renderAccount };
@@ -470,3 +471,6 @@ function tabProfile(body) {
 }
 
 route();
+
+// Christmas Mode: a subtle seasonal layer (snow, lights, music) only while it is switched on in the admin panel.
+startChristmas('inner');

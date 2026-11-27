@@ -128,6 +128,14 @@ Errors are always `{ "error": { "code", "message" (Armenian), "fields"? } }`.
 
 Server-to-server API under `/api/integration/v1` for verifying Pioneer Cards, linking them to partner customer accounts and reading balance, history and rewards. API keys are managed with `npm run integration -- create-key|rotate-key|revoke-key|list-keys|list-links|unlink`. Full reference: [`docs/PIONEER_CARD_API.md`](docs/PIONEER_CARD_API.md); Postman collection: `docs/pioneer-card-api.postman_collection.json`.
 
+## Christmas Mode 2027 (migration `007_christmas_mode.sql`)
+
+Seasonal layer (hero, tree, countdown, gift, snow, lights, music player, promo banner) managed in Admin → «Ամանորյա ձևավորում». Off by default; when off, the site is unchanged and loads no seasonal assets. Uploaded audio/images are stored in `CHRISTMAS_UPLOAD_DIR` (default `data/uploads/christmas`) — include it in backups. Full guide (admin usage, music licensing, API, deployment): [`docs/CHRISTMAS_MODE.md`](docs/CHRISTMAS_MODE.md).
+
+## Sales platform: portfolio, pricing, promotions, orders (migrations `008`, `009`)
+
+Public pages `/portfolio`, `/portfolio/<slug>`, `/pricing`, `/order`, `/order/track`, `/order/terms` (server-rendered SEO head, `/sitemap.xml`, `/robots.txt`), home-page sections, and the admin tabs «Պորտֆոլիոյի կառավարում», «Գնացուցակի կառավարում», «Զեղչեր և հատուկ առաջարկներ», «Պատվերների կառավարում», «Վիճակագրություն», «Թիմ». Content was imported from the company portfolio PDF and the commercial offer. Code: `server/sales/`, `shared/sales.js`, `src/sales/`, `src/pages/admin-{portfolio,pricing,orders,kit}.js`. Full guide (admin usage, API, pricing and discount rules, deployment): [`docs/SALES_PLATFORM.md`](docs/SALES_PLATFORM.md).
+
 ## Tests
 
 Tests need the isolated database `magical_web_test` from the setup above:

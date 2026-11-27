@@ -65,7 +65,20 @@ export function loadConfig(env = process.env) {
     rateLimits: env.DISABLE_RATE_LIMITS === 'true' ? false : true,
     // Integration API (/api/integration/v1): refuse plain-HTTP requests. Default on in production; behind a
     // reverse proxy this needs TRUST_PROXY=true so X-Forwarded-Proto is honoured.
+    // Christmas Mode uploads (audio + images). Kept outside dist/ so a rebuild never removes them; include it in backups.
+    christmasUploadDir: resolve(ROOT, env.CHRISTMAS_UPLOAD_DIR || 'data/uploads/christmas'),
+    christmasMaxAudioMb: Math.min(100, Math.max(1, int(env.CHRISTMAS_MAX_AUDIO_MB, 25))),
+    christmasMaxImageMb: Math.min(30, Math.max(1, int(env.CHRISTMAS_MAX_IMAGE_MB, 8))),
     integrationRequireHttps: env.INTEGRATION_REQUIRE_HTTPS ? env.INTEGRATION_REQUIRE_HTTPS === 'true' : prod,
+    // Sales platform (docs/SALES_PLATFORM.md). Public site address for canonical URLs, Open Graph and the sitemap.
+    siteUrl: /^https?:\/\/[^\s/]+$/.test((env.SITE_URL || '').replace(/\/$/, '')) ? env.SITE_URL.replace(/\/$/, '') : 'https://magical.am',
+    // Uploaded portfolio media (public, /media/portfolio/...) and order attachments (private). Outside dist/; back them up.
+    portfolioUploadDir: resolve(ROOT, env.PORTFOLIO_UPLOAD_DIR || 'data/uploads/portfolio'),
+    orderUploadDir: resolve(ROOT, env.ORDER_UPLOAD_DIR || 'data/uploads/orders'),
+    portfolioMaxImageMb: Math.min(30, Math.max(1, int(env.PORTFOLIO_MAX_IMAGE_MB, 10))),
+    portfolioMaxVideoMb: Math.min(500, Math.max(5, int(env.PORTFOLIO_MAX_VIDEO_MB, 80))),
+    // Optional: POST a small JSON notice (order number, services, estimated total; no customer contact data) per new order.
+    orderWebhookUrl: /^https:\/\//.test(env.ORDER_WEBHOOK_URL || '') ? env.ORDER_WEBHOOK_URL : '',
   };
   if (!cfg.appSecret) {
     if (prod) throw new Error('APP_SECRET must be set (at least 32 characters) when NODE_ENV=production');
